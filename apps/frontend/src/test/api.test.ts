@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
     fetchLinks,
+    fetchLinksPaginated,
+    fetchLinkTags,
     fetchCampaigns,
     createCampaign,
     deleteCampaign,
@@ -8,6 +10,12 @@ import {
     updateLink,
     deleteLink,
     fetchLinkStats,
+    fetchAnalyticsOverview,
+    fetchCampaignAnalytics,
+    fetchUtmPresets,
+    createUtmPreset,
+    updateUtmPreset,
+    deleteUtmPreset,
     importLinksCSV,
     fetchAuditLogs,
     updateMemberRole,
@@ -263,6 +271,91 @@ describe('API Layer', () => {
             expect(url).toMatch(/\/api\/orgs\/invites\/accept$/);
             expect(opts.method).toBe('POST');
             expect(JSON.parse(opts.body)).toEqual({ token: 'tok-123' });
+        });
+    });
+
+    // --- Phase 2: Pagination, Tags, UTM Presets, Analytics ---
+    describe('fetchLinksPaginated & fetchLinkTags', () => {
+        it('reads X-Total-Count header and forwards filter/sort/pagination params', async () => {
+            mockFetch.mockResolvedValue({
+                ok: true,
+                headers: new Headers({ 'X-Total-Count': '42' }),
+                json: async () => [{ id: 1, short_code: 'p1' }],
+            });
+
+            const res = await fetchLinksPaginated(TOKEN, {
+                tag: 'marketing',
+                sort_by: 'most_clicked',
+                protected_only: true,
+                has_expiry: true,
+                skip: 25,
+                limit: 25,
+            });
+            expect(res.total).toBe(42);
+            expect(res.items).toHaveLength(1);
+            const url = mockFetch.mock.calls[0][0];
+            expect(url).toContain('tag=marketing');
+            expect(url).toContain('sort_by=most_clicked');
+            expect(url).toContain('protected_only=true');
+            expect(url).toContain('has_expiry=true');
+            expect(url).toContain('skip=25');
+            expect(url).toContain('limit=25');
+        });
+
+        it('fetches tag summaries', async () => {
+            mockFetch.mockResolvedValue({
+                ok: true,
+                json: async () => [{ tag: 'launch', count: 4 }],
+            });
+            const tags = await fetchLinkTags(TOKEN);
+            expect(tags).toEqual([{ tag: 'launch', count: 4 }]);
+            expect(mockFetch.mock.calls[0][0]).toContain('/api/links/tags');
+        });
+    });
+
+    describe('UTM presets', () => {
+        it('supports list, create, update, and delete', async () => {
+            mockFetch
+                .mockResolvedValueOnce({ ok: true, json: async () => [{ id: 1, name: 'Newsletter' }] })
+                .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 2, name: 'Discord' }) })
+                .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 2, name: 'Discord V2' }) })
+                .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) });
+
+            const list = await fetchUtmPresets(TOKEN);
+            expect(list).toHaveLength(1);
+            const created = await createUtmPreset(TOKEN, { name: 'Discord', utm_source: 'discord' });
+            expect(created.name).toBe('Discord');
+            const updated = await updateUtmPreset(TOKEN, 2, { name: 'Discord V2' });
+            expect(updated.name).toBe('Discord V2');
+            await deleteUtmPreset(TOKEN, 2);
+            expect(mockFetch.mock.calls[3][1].method).toBe('DELETE');
+        });
+    });
+
+    describe('analytics endpoints', () => {
+        it('passes time_range and exclude_crawlers to fetchLinkStats', async () => {
+            mockFetch.mockResolvedValue({ ok: true, json: async () => ({ short_code: 'abc', clicks: 5 }) });
+            await fetchLinkStats(TOKEN, 'abc', { time_range: '7d', exclude_crawlers: true });
+            const url = mockFetch.mock.calls[0][0];
+            expect(url).toContain('/abc/stats?time_range=7d&exclude_crawlers=true');
+        });
+
+        it('fetches analytics overview and campaign rollups', async () => {
+            mockFetch
+                .mockResolvedValueOnce({ ok: true, json: async () => ({ scope: 'campaign', summary: { total_links: 2 } }) })
+                .mockResolvedValueOnce({ ok: true, json: async () => [{ id: 1, name: 'Launch', period_clicks: 10 }] });
+
+            const overview = await fetchAnalyticsOverview(TOKEN, {
+                time_range: '30d',
+                exclude_crawlers: true,
+                campaign_id: 9,
+            });
+            expect(overview.scope).toBe('campaign');
+            expect(mockFetch.mock.calls[0][0]).toContain('/api/analytics/overview?time_range=30d&exclude_crawlers=true&campaign_id=9');
+
+            const camps = await fetchCampaignAnalytics(TOKEN, { time_range: '7d', exclude_crawlers: false });
+            expect(camps[0].period_clicks).toBe(10);
+            expect(mockFetch.mock.calls[1][0]).toContain('/api/analytics/campaigns?time_range=7d&exclude_crawlers=false');
         });
     });
 });

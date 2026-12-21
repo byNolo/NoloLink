@@ -90,7 +90,7 @@ export default function OrgSettingsPage() {
         if (!isAuthenticated || !orgId) return;
 
         if (newRole === 'owner') {
-            const confirmed = confirm("Transfer ownership? This will demote you (and any other current owners) to Admin. This action cannot be undone by you once Bob accepts or the role is changed.");
+            const confirmed = confirm("Transfer ownership? This will demote you (and any other current owners) to Admin. This action cannot be undone once the role is changed.");
             if (!confirmed) {
                 // Reset select value - this is handled by the state re-render after loadData
                 return;

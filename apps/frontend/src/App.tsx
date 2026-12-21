@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ToastProvider, ConfirmProvider } from './components/ui';
 import Dashboard from './components/Dashboard';
 import NotFound from './pages/NotFound';
 import Unauthorized from './pages/Unauthorized';
@@ -56,23 +57,27 @@ const Home = () => {
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/verify/:shortCode" element={<VerifyLinkPage />} />
-          <Route path="/stats/:shortCode" element={<StatsPage />} />
-          <Route path="/org/settings" element={<OrgSettingsPage />} />
-          <Route path="/admin" element={<SuperAdminPage />} />
-          <Route path="/invite/:inviteToken" element={<AcceptInvitePage />} />
-          <Route path="/tos" element={<TermsOfService />} />
-          <Route path="/privacy" element={<PrivacyPolicy />} />
-          <Route path="/error" element={<ErrorPage />} />
-          <Route path="/403" element={<Unauthorized />} />
-          <Route path="/404" element={<NotFound />} />
-          <Route path="/500" element={<ServerError />} />
-          <Route path="*" element={<Navigate to="/404" replace />} />
-        </Routes>
-      </BrowserRouter>
+      <ToastProvider>
+        <ConfirmProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/verify/:shortCode" element={<VerifyLinkPage />} />
+              <Route path="/stats/:shortCode" element={<StatsPage />} />
+              <Route path="/org/settings" element={<OrgSettingsPage />} />
+              <Route path="/admin" element={<SuperAdminPage />} />
+              <Route path="/invite/:inviteToken" element={<AcceptInvitePage />} />
+              <Route path="/tos" element={<TermsOfService />} />
+              <Route path="/privacy" element={<PrivacyPolicy />} />
+              <Route path="/error" element={<ErrorPage />} />
+              <Route path="/403" element={<Unauthorized />} />
+              <Route path="/404" element={<NotFound />} />
+              <Route path="/500" element={<ServerError />} />
+              <Route path="*" element={<Navigate to="/404" replace />} />
+            </Routes>
+          </BrowserRouter>
+        </ConfirmProvider>
+      </ToastProvider>
     </AuthProvider>
   );
 }
