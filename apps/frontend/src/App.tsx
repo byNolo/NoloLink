@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider, ConfirmProvider } from './components/ui';
@@ -8,11 +9,29 @@ import ServerError from './pages/ServerError';
 import VerifyLinkPage from './pages/VerifyLinkPage';
 import ErrorPage from './pages/ErrorPage';
 import StatsPage from './pages/StatsPage';
+import AnalyticsPage from './pages/AnalyticsPage';
+import CampaignsPage from './pages/CampaignsPage';
+import ActivityPage from './pages/ActivityPage';
 import TermsOfService from './pages/TermsOfService';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import OrgSettingsPage from './pages/OrgSettingsPage';
 import SuperAdminPage from './pages/SuperAdminPage';
 import AcceptInvitePage from './pages/AcceptInvitePage';
+
+function ProtectedRoute({ children }: { children: ReactNode }) {
+  const { isAuthenticated, isLoading } = useAuth();
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#09090b] flex items-center justify-center text-sm text-zinc-400">
+        Loading workspace...
+      </div>
+    );
+  }
+  if (!isAuthenticated) {
+    return <Navigate to="/" replace />;
+  }
+  return <>{children}</>;
+}
 
 const Home = () => {
   const { login, isAuthenticated } = useAuth();
@@ -22,31 +41,33 @@ const Home = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#1a1a1a] flex flex-col items-center justify-center p-4 text-white animate-fade-in">
-      <div className="max-w-md w-full bg-[#242424] shadow-2xl rounded-2xl p-8 border border-gray-800">
-        <div className="text-center mb-10">
-          <img src="/logo.svg" alt="NoloLink Logo" className="w-24 h-24 mx-auto mb-6" />
-          <h1 className="text-5xl font-extrabold bg-linear-to-r from-blue-500 to-purple-600 bg-clip-text text-transparent mb-4">
+    <div className="min-h-screen bg-[#09090b] flex flex-col items-center justify-center p-4 text-zinc-100 relative overflow-hidden">
+      <div className="pointer-events-none absolute -top-40 left-1/2 -translate-x-1/2 w-[600px] h-[360px] rounded-full bg-sky-500/10 blur-3xl" />
+
+      <div className="relative max-w-md w-full bg-[#121215] shadow-2xl shadow-black/60 rounded-2xl p-8 border border-zinc-800 animate-fade-in">
+        <div className="text-center mb-8">
+          <img src="/logo.svg" alt="NoloLink Logo" className="w-20 h-20 mx-auto mb-5" />
+          <h1 className="text-4xl font-extrabold bg-linear-to-r from-sky-400 to-blue-500 bg-clip-text text-transparent mb-2 tracking-tight">
             NoloLink
           </h1>
-          <p className="text-gray-400 text-lg">Shorten specific links with style.</p>
+          <p className="text-zinc-400 text-sm">Shorten, track, and secure every link.</p>
         </div>
 
         <div className="text-center">
-          <p className="text-gray-300 mb-8">Please login to manage your links.</p>
+          <p className="text-zinc-400 text-sm mb-6">Sign in with your KeyN account to access your workspace.</p>
           <button
             onClick={() => login()}
-            className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-xl transition duration-200 flex items-center justify-center w-full shadow-lg hover:shadow-blue-900/20"
+            className="w-full py-3 px-6 rounded-xl font-semibold text-sm text-white bg-linear-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 transition-all shadow-lg shadow-blue-950/50 border border-sky-400/20 cursor-pointer"
           >
             Login with KeyN
           </button>
         </div>
 
-        <div className="mt-8 pt-8 border-t border-gray-800 text-center text-gray-600 text-sm">
-          <p>&copy; 2026 NoloLink. All rights reserved.</p>
-          <div className="mt-3 flex justify-center gap-4 text-xs font-medium">
-            <Link to="/tos" className="hover:text-blue-400 transition-colors">Terms of Service</Link>
-            <Link to="/privacy" className="hover:text-blue-400 transition-colors">Privacy Policy</Link>
+        <div className="mt-8 pt-6 border-t border-zinc-800/80 text-center text-zinc-500 text-xs">
+          <p>&copy; 2026 NoloLink byNolo. All rights reserved.</p>
+          <div className="mt-2.5 flex justify-center gap-4 font-medium">
+            <Link to="/tos" className="hover:text-sky-400 transition-colors">Terms of Service</Link>
+            <Link to="/privacy" className="hover:text-sky-400 transition-colors">Privacy Policy</Link>
           </div>
         </div>
       </div>
@@ -62,6 +83,30 @@ export default function App() {
           <BrowserRouter>
             <Routes>
               <Route path="/" element={<Home />} />
+              <Route
+                path="/campaigns"
+                element={
+                  <ProtectedRoute>
+                    <CampaignsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/analytics"
+                element={
+                  <ProtectedRoute>
+                    <AnalyticsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/activity"
+                element={
+                  <ProtectedRoute>
+                    <ActivityPage />
+                  </ProtectedRoute>
+                }
+              />
               <Route path="/verify/:shortCode" element={<VerifyLinkPage />} />
               <Route path="/stats/:shortCode" element={<StatsPage />} />
               <Route path="/org/settings" element={<OrgSettingsPage />} />

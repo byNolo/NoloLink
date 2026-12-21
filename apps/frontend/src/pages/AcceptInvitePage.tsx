@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { Check, Loader2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { acceptInvite } from '../lib/api';
-import Navbar from '../components/Navbar';
 
 export default function AcceptInvitePage() {
     const { inviteToken } = useParams<{ inviteToken: string }>();
@@ -15,14 +15,13 @@ export default function AcceptInvitePage() {
         if (authLoading) return;
 
         if (!isAuthenticated) {
-            // User needs to log in first, then come back here
             login(`/invite/${inviteToken}`);
             setStatus('redirecting');
             return;
         }
 
         if (inviteToken) {
-            handleAccept();
+            void handleAccept();
         }
     }, [authLoading, isAuthenticated, token, inviteToken]);
 
@@ -34,8 +33,7 @@ export default function AcceptInvitePage() {
             await refreshOrgs();
             setStatus('success');
             setMessage('You have joined the organization!');
-            // Redirect to dashboard after a moment
-            setTimeout(() => navigate('/'), 2000);
+            window.setTimeout(() => navigate('/'), 1800);
         } catch (err: any) {
             setStatus('error');
             setMessage(err.message || 'Failed to accept invite. The link may have expired.');
@@ -43,57 +41,49 @@ export default function AcceptInvitePage() {
     }
 
     return (
-        <div className="min-h-screen bg-[#111] text-white">
-            {isAuthenticated && <Navbar />}
-            <div className="flex items-center justify-center min-h-[80vh] px-4">
-                <div className="max-w-md w-full bg-[#1c1c1c] rounded-2xl border border-gray-800 p-8 text-center shadow-2xl animate-fade-in">
-                    {status === 'loading' && (
-                        <>
-                            <div className="w-12 h-12 mx-auto mb-6 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
-                            <h1 className="text-xl font-bold mb-2">Accepting Invite</h1>
-                            <p className="text-gray-400 text-sm">Please wait...</p>
-                        </>
-                    )}
+        <div className="min-h-screen bg-[#09090b] text-zinc-100 flex items-center justify-center p-4">
+            <div className="max-w-md w-full bg-[#121215] rounded-2xl border border-zinc-800 p-8 text-center shadow-2xl shadow-black/60 animate-fade-in">
+                {(status === 'loading' || status === 'redirecting') && (
+                    <>
+                        <div className="w-12 h-12 mx-auto mb-5 rounded-2xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center">
+                            <Loader2 className="w-6 h-6 text-sky-400 animate-spin" />
+                        </div>
+                        <h1 className="text-xl font-bold mb-1">
+                            {status === 'loading' ? 'Accepting Invite' : 'Redirecting to Login'}
+                        </h1>
+                        <p className="text-zinc-400 text-sm">
+                            {status === 'loading' ? 'Please wait...' : 'Please log in to accept this invite'}
+                        </p>
+                    </>
+                )}
 
-                    {status === 'redirecting' && (
-                        <>
-                            <div className="w-12 h-12 mx-auto mb-6 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
-                            <h1 className="text-xl font-bold mb-2">Redirecting to Login</h1>
-                            <p className="text-gray-400 text-sm">Please log in to accept this invite</p>
-                        </>
-                    )}
+                {status === 'success' && (
+                    <>
+                        <div className="w-14 h-14 mx-auto mb-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center">
+                            <Check className="w-7 h-7 text-emerald-400" />
+                        </div>
+                        <h1 className="text-xl font-bold mb-1">Welcome!</h1>
+                        <p className="text-zinc-400 text-sm">{message}</p>
+                        <p className="text-zinc-500 text-xs mt-3">Redirecting to dashboard...</p>
+                    </>
+                )}
 
-                    {status === 'success' && (
-                        <>
-                            <div className="w-16 h-16 mx-auto mb-6 rounded-full bg-green-500/10 border border-green-500/20 flex items-center justify-center">
-                                <svg className="w-8 h-8 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                </svg>
-                            </div>
-                            <h1 className="text-xl font-bold mb-2">Welcome!</h1>
-                            <p className="text-gray-400 text-sm">{message}</p>
-                            <p className="text-gray-500 text-xs mt-3">Redirecting to dashboard...</p>
-                        </>
-                    )}
-
-                    {status === 'error' && (
-                        <>
-                            <div className="w-16 h-16 mx-auto mb-6 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-                                <svg className="w-8 h-8 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                </svg>
-                            </div>
-                            <h1 className="text-xl font-bold mb-2">Invite Failed</h1>
-                            <p className="text-gray-400 text-sm mb-6">{message}</p>
-                            <button
-                                onClick={() => navigate('/')}
-                                className="px-6 py-2.5 bg-gray-800 hover:bg-gray-700 text-white text-sm font-medium rounded-xl transition-colors"
-                            >
-                                Go to Dashboard
-                            </button>
-                        </>
-                    )}
-                </div>
+                {status === 'error' && (
+                    <>
+                        <div className="w-14 h-14 mx-auto mb-5 rounded-2xl bg-red-500/10 border border-red-500/25 flex items-center justify-center">
+                            <X className="w-7 h-7 text-red-400" />
+                        </div>
+                        <h1 className="text-xl font-bold mb-1">Invite Failed</h1>
+                        <p className="text-zinc-400 text-sm mb-6">{message}</p>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/')}
+                            className="px-5 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-sm font-medium rounded-xl transition-colors cursor-pointer"
+                        >
+                            Go to Dashboard
+                        </button>
+                    </>
+                )}
             </div>
         </div>
     );

@@ -76,7 +76,7 @@ describe('StatsPage', () => {
 
         // Wait for stats to load and display
         expect(await screen.findByText('42')).toBeInTheDocument();
-        expect(screen.getByText(/abc123/)).toBeInTheDocument();
+        expect(screen.getByText('Stats for /abc123')).toBeInTheDocument();
         expect(screen.getByText('Human Clicks')).toBeInTheDocument();
         expect(screen.getByText('Crawler Previews')).toBeInTheDocument();
         expect(screen.getByText('Mobile Safari')).toBeInTheDocument();
