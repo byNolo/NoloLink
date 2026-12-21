@@ -14,8 +14,14 @@ class UserCreate(UserBase):
     keyn_id: str
     email: EmailStr
 
-class UserUpdate(UserBase):
-    pass
+class UserUpdate(BaseModel):
+    email: Optional[EmailStr] = None
+    username: Optional[str] = None
+    full_name: Optional[str] = None
+    keyn_id: Optional[str] = None
+    avatar_url: Optional[str] = None
+    is_approved: Optional[bool] = None
+    request_status: Optional[str] = None
 
 class User(UserBase):
     id: int

@@ -158,24 +158,30 @@ def import_links_csv(
         utm_term = row.get("utm_term", "").strip() or None
         utm_content = row.get("utm_content", "").strip() or None
 
+        from pydantic import ValidationError
         from app.schemas.link import LinkCreate
-        link_data = LinkCreate(
-            original_url=original_url,
-            short_code=short_code,
-            title=title,
-            tags=tags,
-            is_active=is_active,
-            redirect_type=redirect_type,
-            campaign_id=campaign_id,
-            require_login=require_login,
-            allowed_emails=allowed_emails,
-            expires_at=expires_at,
-            utm_source=utm_source,
-            utm_medium=utm_medium,
-            utm_campaign=utm_campaign,
-            utm_term=utm_term,
-            utm_content=utm_content,
-        )
+        try:
+            link_data = LinkCreate(
+                original_url=original_url,
+                short_code=short_code,
+                title=title,
+                tags=tags,
+                is_active=is_active,
+                redirect_type=redirect_type,
+                campaign_id=campaign_id,
+                require_login=require_login,
+                allowed_emails=allowed_emails,
+                expires_at=expires_at,
+                utm_source=utm_source,
+                utm_medium=utm_medium,
+                utm_campaign=utm_campaign,
+                utm_term=utm_term,
+                utm_content=utm_content,
+            )
+        except ValidationError as exc:
+            errors.append(f"Row {i}: invalid link data ({exc.errors()[0].get('msg', 'validation error')}), skipped")
+            skipped += 1
+            continue
 
         db_link = crud_link.create_link(db=db, link=link_data, owner_id=current_user.id, org_id=org_ctx.org.id)
         if db_link:

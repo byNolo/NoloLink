@@ -10,6 +10,8 @@ import {
     fetchLinkStats,
     importLinksCSV,
     fetchAuditLogs,
+    updateMemberRole,
+    acceptInvite,
 } from '../lib/api';
 
 const mockFetch = vi.fn();
@@ -232,6 +234,35 @@ describe('API Layer', () => {
             const url = mockFetch.mock.calls[0][0];
             expect(url).toContain('action=delete');
             expect(url).toContain('target_type=campaign');
+        });
+    });
+
+    // --- Organizations ---
+    describe('organization routes', () => {
+        it('updateMemberRole calls PUT /api/orgs/{orgId}/members/{userId}', async () => {
+            mockFetch.mockResolvedValue({
+                ok: true,
+                json: async () => ({ id: 1, role: 'admin' }),
+            });
+
+            await updateMemberRole(TOKEN, 10, 42, 'admin');
+            const [url, opts] = mockFetch.mock.calls[0];
+            expect(url).toMatch(/\/api\/orgs\/10\/members\/42$/);
+            expect(opts.method).toBe('PUT');
+            expect(JSON.parse(opts.body)).toEqual({ role: 'admin' });
+        });
+
+        it('acceptInvite calls POST /api/orgs/invites/accept', async () => {
+            mockFetch.mockResolvedValue({
+                ok: true,
+                json: async () => ({ detail: 'Invite accepted', org_id: 10, role: 'member' }),
+            });
+
+            await acceptInvite(TOKEN, 'tok-123');
+            const [url, opts] = mockFetch.mock.calls[0];
+            expect(url).toMatch(/\/api\/orgs\/invites\/accept$/);
+            expect(opts.method).toBe('POST');
+            expect(JSON.parse(opts.body)).toEqual({ token: 'tok-123' });
         });
     });
 });

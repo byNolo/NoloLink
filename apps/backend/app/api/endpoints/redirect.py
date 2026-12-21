@@ -5,6 +5,7 @@ from app.db.session import get_db
 from app.crud import link as crud_link
 from app.crud.link import build_redirect_url
 from datetime import datetime
+from urllib.parse import urlparse
 
 router = APIRouter()
 
@@ -65,4 +66,6 @@ def redirect_to_url(short_code: str, request: Request, db: Session = Depends(get
     
     # Build final redirect URL with UTM parameters appended
     redirect_url = build_redirect_url(link)
+    if urlparse(redirect_url).scheme.lower() not in ("http", "https"):
+        return RedirectResponse(f"{settings.FRONTEND_URL}/error?type=invalid", status_code=status.HTTP_302_FOUND)
     return RedirectResponse(redirect_url, status_code=link.redirect_type or 302)

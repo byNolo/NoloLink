@@ -75,7 +75,7 @@ export default function SuperAdminPage() {
 
     async function handleCreateOrg(e: React.FormEvent) {
         e.preventDefault();
-        if (!token || !newOrgName.trim()) return;
+        if (!isAuthenticated || !newOrgName.trim()) return;
         setCreating(true);
         setCreateMsg('');
         try {

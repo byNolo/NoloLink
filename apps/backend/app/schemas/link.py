@@ -1,6 +1,16 @@
-from pydantic import BaseModel, HttpUrl, field_validator
+from pydantic import BaseModel, field_validator
 from typing import Optional
 from datetime import datetime
+from urllib.parse import urlparse
+
+
+def validate_safe_http_url(v: str) -> str:
+    cleaned = v.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError("URL must use http:// or https:// and include a valid host")
+    return cleaned
+
 
 class LinkBase(BaseModel):
     # Common fields between Create, Update, and Response
@@ -26,6 +36,11 @@ class LinkCreate(LinkBase):
     original_url: str # Required on creation
     password: Optional[str] = None
 
+    @field_validator('original_url')
+    @classmethod
+    def validate_original_url(cls, v: str) -> str:
+        return validate_safe_http_url(v)
+
     @field_validator('password')
     @classmethod
     def password_max_length(cls, v: Optional[str]) -> Optional[str]:
@@ -43,6 +58,13 @@ class LinkCreate(LinkBase):
 class LinkUpdate(LinkBase):
     original_url: Optional[str] = None # Optional on update
     password: Optional[str] = None # If provided, updates the hash
+
+    @field_validator('original_url')
+    @classmethod
+    def validate_original_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return validate_safe_http_url(v)
 
     @field_validator('password')
     @classmethod
@@ -74,6 +96,13 @@ class LinkBulkUpdate(BaseModel):
     utm_campaign: Optional[str] = None
     utm_term: Optional[str] = None
     utm_content: Optional[str] = None
+
+    @field_validator('password')
+    @classmethod
+    def password_max_length(cls, v: Optional[str]) -> Optional[str]:
+        if v and len(v.encode('utf-8')) > 72:
+            raise ValueError('Password must be 72 bytes or less')
+        return v
     
 class Link(LinkBase):
     id: int

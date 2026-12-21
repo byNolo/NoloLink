@@ -46,6 +46,15 @@ def test_member_edit_policy_disallowed(db: Session, client: TestClient, test_use
     assert response.status_code == 403
     assert "Member editing is disabled" in response.json()["detail"]
 
+def test_member_bulk_edit_policy_disallowed(db: Session, client: TestClient, test_user: User, test_org: Organization):
+    link = create_test_link(db, owner_id=test_user.id, short_code="bulk-edit-test", org_id=test_org.id)
+    test_org.allow_member_edit = False
+    db.commit()
+
+    response = client.put("/api/links/bulk", json={"link_ids": [link.id], "is_active": False})
+    assert response.status_code == 403
+    assert "Member editing is disabled" in response.json()["detail"]
+
 def test_admin_edit_policy_ignores_member_flag(db: Session, admin_client: TestClient, test_user: User, test_org: Organization):
     # Setup: Create a link owned by a member
     link = create_test_link(db, owner_id=test_user.id, short_code="edit-test-admin", org_id=test_org.id)

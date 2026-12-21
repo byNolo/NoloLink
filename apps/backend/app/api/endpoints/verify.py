@@ -4,6 +4,7 @@ from app.db.session import get_db
 from app.crud import link as crud_link
 from passlib.context import CryptContext
 from pydantic import BaseModel
+from datetime import datetime
 from typing import Optional
 
 router = APIRouter()
@@ -28,6 +29,9 @@ def verify_link_access(
     
     if not link.is_active:
         raise HTTPException(status_code=400, detail="Link is inactive")
+
+    if link.expires_at and link.expires_at.replace(tzinfo=None) < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="Link has expired")
         
     # OR Logic: Use a "passed" flag
     passed_password = False

@@ -8,7 +8,7 @@ export default function VerifyLinkPage() {
     const hasPassword = searchParams.get('pwd') === '1';
     const hasLogin = searchParams.get('login') === '1';
 
-    const { token, login, isAuthenticated } = useAuth();
+    const { token, user, login, isAuthenticated } = useAuth();
 
     const [password, setPassword] = useState('');
     const [error, setError] = useState<string | null>(null);
@@ -47,7 +47,16 @@ export default function VerifyLinkPage() {
             if (response.ok) {
                 const data = await response.json();
                 if (data.original_url) {
-                    window.location.href = data.original_url;
+                    try {
+                        const parsed = new URL(data.original_url);
+                        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                            window.location.href = parsed.href;
+                        } else {
+                            setError('Blocked redirect to an unsafe URL.');
+                        }
+                    } catch {
+                        setError('Blocked redirect to an unsafe URL.');
+                    }
                 } else {
                     setError('Unexpected response from server.');
                 }
@@ -119,7 +128,7 @@ export default function VerifyLinkPage() {
                                 </button>
                             ) : (
                                 <div className="text-center">
-                                    <p className="text-gray-400 mb-4">Logged in as <span className="text-white font-medium">{useAuth().user?.email}</span></p>
+                                    <p className="text-gray-400 mb-4">Logged in as <span className="text-white font-medium">{user?.email}</span></p>
                                     <button
                                         onClick={() => verifyAccess()}
                                         disabled={isLoading}

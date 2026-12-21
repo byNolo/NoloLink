@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 
 from app.db.session import get_db
 from app.crud import link as crud_link
@@ -8,9 +8,21 @@ from app.crud import audit as crud_audit
 from app.schemas import link as link_schema
 from app.api import deps
 from app.api.deps import OrgContext
+from app.models.campaign import Campaign
 from app.models.user import User
 
 router = APIRouter()
+
+
+def _validate_campaign_in_org(db: Session, campaign_id: Optional[int], org_id: int) -> None:
+    if campaign_id is None or campaign_id == -1:
+        return
+    campaign = db.query(Campaign).filter(
+        Campaign.id == campaign_id,
+        Campaign.org_id == org_id,
+    ).first()
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Campaign not found")
 
 @router.get("/", response_model=List[link_schema.Link])
 def read_links(
@@ -50,6 +62,7 @@ def create_link(
     if not current_user.is_approved and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="User not approved to create links")
 
+    _validate_campaign_in_org(db, link.campaign_id, org_ctx.org.id)
     db_link = crud_link.create_link(db=db, link=link, owner_id=current_user.id, org_id=org_ctx.org.id)
     if not db_link:
         raise HTTPException(status_code=400, detail="Short code already exists")
@@ -74,7 +87,9 @@ def create_links_bulk(
 ):
     if not current_user.is_approved and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="User not approved to create links")
-    
+
+    for link_item in links:
+        _validate_campaign_in_org(db, link_item.campaign_id, org_ctx.org.id)
     return crud_link.create_links_bulk(db=db, links=links, owner_id=current_user.id, org_id=org_ctx.org.id)
 
 @router.put("/bulk", response_model=List[link_schema.Link])
@@ -86,9 +101,15 @@ def update_links_bulk(
 ):
     if not current_user.is_approved and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="User not approved to update links")
-    
-    # Members can only bulk-update their own links
-    owner_filter = None if (org_ctx.role in ("owner", "admin") or current_user.is_superuser) else current_user.id
+
+    # Members can only bulk-update their own links, and only if allowed by org settings
+    is_admin_or_super = org_ctx.role in ("owner", "admin") or current_user.is_superuser
+    if not is_admin_or_super and not org_ctx.org.allow_member_edit:
+        raise HTTPException(status_code=403, detail="Member editing is disabled for this organization")
+
+    _validate_campaign_in_org(db, bulk_update.campaign_id, org_ctx.org.id)
+
+    owner_filter = None if is_admin_or_super else current_user.id
     updated = crud_link.update_links_bulk(db=db, bulk_update=bulk_update, owner_id=owner_filter, org_id=org_ctx.org.id)
     
     # Build summary of what fields were changed
@@ -134,30 +155,43 @@ def update_link(
             raise HTTPException(status_code=403, detail="Not enough permissions")
         if not org_ctx.org.allow_member_edit:
             raise HTTPException(status_code=403, detail="Member editing is disabled for this organization")
-    
+
+    _validate_campaign_in_org(db, link_in.campaign_id, org_ctx.org.id)
+
+    # Snapshot previous values before crud_link.update_link mutates `link` in place
+    old_original_url = link.original_url
+    old_short_code = link.short_code
+    old_is_active = link.is_active
+    old_campaign_id = link.campaign_id
+    old_title = link.title
+    old_tags = link.tags
+    old_expires_at = link.expires_at
+    old_require_login = link.require_login
+    old_redirect_type = link.redirect_type
+
     updated_link = crud_link.update_link(db=db, db_link=link, link_update=link_in)
     if not updated_link:
         raise HTTPException(status_code=400, detail="Short code already exists")
     
     # Build change summary
     changes = []
-    if link.original_url != updated_link.original_url:
+    if old_original_url != updated_link.original_url:
         changes.append(f"url → {updated_link.original_url[:60]}")
-    if link.short_code != updated_link.short_code:
+    if old_short_code != updated_link.short_code:
         changes.append(f"slug → /{updated_link.short_code}")
-    if link.is_active != updated_link.is_active:
+    if old_is_active != updated_link.is_active:
         changes.append(f"{'activated' if updated_link.is_active else 'deactivated'}")
-    if link.campaign_id != updated_link.campaign_id:
+    if old_campaign_id != updated_link.campaign_id:
         changes.append("campaign changed")
-    if link.title != updated_link.title:
+    if old_title != updated_link.title:
         changes.append(f"title → {updated_link.title or '(cleared)'}")
-    if link.tags != updated_link.tags:
+    if old_tags != updated_link.tags:
         changes.append("tags updated")
-    if link.expires_at != updated_link.expires_at:
+    if old_expires_at != updated_link.expires_at:
         changes.append("expiration changed")
-    if link.require_login != updated_link.require_login:
+    if old_require_login != updated_link.require_login:
         changes.append(f"require login → {'yes' if updated_link.require_login else 'no'}")
-    if link.redirect_type != updated_link.redirect_type:
+    if old_redirect_type != updated_link.redirect_type:
         changes.append(f"redirect → {updated_link.redirect_type}")
     summary = f"Updated /{updated_link.short_code}: {', '.join(changes)}" if changes else f"Updated /{updated_link.short_code} (no visible changes)"
     

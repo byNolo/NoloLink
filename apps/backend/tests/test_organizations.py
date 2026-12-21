@@ -126,3 +126,45 @@ def test_reject_invite_for_different_email(admin_client: TestClient, db: Session
         def _override_admin():
             return test_superuser
         app.dependency_overrides[get_current_active_user] = _override_admin
+
+
+def test_existing_member_accepting_owner_invite_updates_role(
+    admin_client: TestClient,
+    db: Session,
+    test_superuser: User,
+    other_user: User,
+):
+    response = admin_client.post("/api/orgs/", json={"name": "Existing Member Promote Org"})
+    assert response.status_code == 200
+    org_id = response.json()["id"]
+
+    crud_org.add_member(db, org_id=org_id, user_id=other_user.id, role="member")
+
+    response = admin_client.post(
+        f"/api/orgs/{org_id}/invites",
+        json={"email": other_user.email, "role": "owner"},
+    )
+    assert response.status_code == 200
+    invite = db.query(OrgInvite).filter(
+        OrgInvite.org_id == org_id,
+        OrgInvite.email == other_user.email,
+    ).first()
+    assert invite is not None
+
+    def _override_other_user():
+        return other_user
+
+    app.dependency_overrides[get_current_active_user] = _override_other_user
+    try:
+        response = admin_client.post("/api/orgs/invites/accept", json={"token": invite.token})
+        assert response.status_code == 200
+        assert response.json()["role"] == "owner"
+
+        other_membership = crud_org.get_membership(db, user_id=other_user.id, org_id=org_id)
+        prev_owner_membership = crud_org.get_membership(db, user_id=test_superuser.id, org_id=org_id)
+        assert other_membership.role == "owner"
+        assert prev_owner_membership.role == "admin"
+    finally:
+        def _override_admin():
+            return test_superuser
+        app.dependency_overrides[get_current_active_user] = _override_admin

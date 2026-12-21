@@ -110,6 +110,19 @@ class TestImportCSV:
         )
         assert resp.status_code == 400
 
+    def test_import_csv_skips_unsafe_url_scheme(self, client):
+        csv_data = self._make_csv([
+            {"original_url": "javascript:alert(1)", "short_code": "xss_imp"},
+        ])
+        resp = client.post(
+            "/api/export/csv",
+            files={"file": ("unsafe.csv", csv_data, "text/csv")},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["created"] == 0
+        assert data["skipped"] == 1
+
     def test_import_csv_campaign_resolution(self, client, db, test_user):
         create_test_campaign(db, owner_id=test_user.id, name="MyCamp")
         csv_data = self._make_csv([

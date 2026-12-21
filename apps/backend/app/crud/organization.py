@@ -128,10 +128,16 @@ def list_invites(db: Session, org_id: int) -> list:
 
 
 def accept_invite(db: Session, invite: OrgInvite, user_id: int) -> OrgMembership:
-    """Accept an invite and create membership."""
+    """Accept an invite and create or update membership role."""
     invite.status = "accepted"
-    membership = add_member(db, org_id=invite.org_id, user_id=user_id, role=invite.role)
+    membership = get_membership(db, user_id=user_id, org_id=invite.org_id)
+    if membership:
+        membership.role = invite.role
+    else:
+        membership = OrgMembership(user_id=user_id, org_id=invite.org_id, role=invite.role)
+        db.add(membership)
     db.commit()
+    db.refresh(membership)
     return membership
 
 

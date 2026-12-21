@@ -188,7 +188,8 @@ export default function Dashboard() {
             const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3071';
             const response = await fetch(`${apiUrl}/api/users/request-access`, {
                 method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` }
+                credentials: 'include',
+                headers: token ? { 'Authorization': `Bearer ${token}` } : {}
             });
             if (response.ok) {
                 await refreshProfile();
@@ -205,7 +206,7 @@ export default function Dashboard() {
 
     async function handleCreateLink(e: React.FormEvent) {
         e.preventDefault();
-        if (!newUrl || !token) return;
+        if (!newUrl || !isAuthenticated) return;
 
         try {
             setIsCreating(true);
@@ -263,7 +264,7 @@ export default function Dashboard() {
 
     async function handleCreateCampaign(e: React.FormEvent) {
         e.preventDefault();
-        if (!newCampaignName.trim() || !token) return;
+        if (!newCampaignName.trim() || !isAuthenticated) return;
         try {
             setIsCreatingCampaign(true);
             const campaign = await createCampaign(token, newCampaignName);
@@ -518,10 +519,10 @@ export default function Dashboard() {
     }
 
     useEffect(() => {
-        if (showActivityLog && token) {
+        if (showActivityLog && isAuthenticated) {
             loadAuditLogs();
         }
-    }, [showActivityLog, auditFilter]);
+    }, [showActivityLog, auditFilter, isAuthenticated]);
 
     if (isLoading) return <div className="p-8 text-center text-white">Loading...</div>;
 
@@ -1238,7 +1239,7 @@ export default function Dashboard() {
                                                 redirect_type: 302
                                             }));
 
-                                            await createLinksBulk(token!, linksToCreate);
+                                            await createLinksBulk(token, linksToCreate);
                                             await loadData(); // Reload all data
                                             setBulkUrls('');
                                             setShowBulkModal(false);

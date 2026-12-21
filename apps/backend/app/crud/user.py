@@ -25,7 +25,7 @@ def create_user(db: Session, user: UserCreate):
     return db_user
 
 def update_user(db: Session, db_user: User, user_update: UserUpdate):
-    update_data = user_update.dict(exclude_unset=True)
+    update_data = user_update.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(db_user, key, value)
     db.add(db_user)

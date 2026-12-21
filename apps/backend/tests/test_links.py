@@ -59,6 +59,31 @@ class TestCreateLink:
         })
         assert resp.status_code == 422  # Validation error
 
+    @pytest.mark.parametrize("bad_url", [
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "ftp://example.com/file",
+    ])
+    def test_create_link_rejects_unsafe_url_schemes(self, client, bad_url):
+        resp = client.post("/api/links/", json={
+            "original_url": bad_url,
+        })
+        assert resp.status_code == 422
+
+    def test_create_link_rejects_cross_org_campaign(self, client, db, test_user):
+        from app.models.organization import Organization
+        other_org = Organization(name="Other Org", slug="other-org", plan="free", is_active=True)
+        db.add(other_org)
+        db.commit()
+        db.refresh(other_org)
+        other_camp = create_test_campaign(db, owner_id=test_user.id, name="Other Camp", org_id=other_org.id)
+
+        resp = client.post("/api/links/", json={
+            "original_url": "https://example.com/cross-org",
+            "campaign_id": other_camp.id,
+        })
+        assert resp.status_code == 404
+
     def test_create_link_with_all_fields(self, client, db, test_user):
         camp = create_test_campaign(db, owner_id=test_user.id, name="Full Test")
         resp = client.post("/api/links/", json={
@@ -149,6 +174,18 @@ class TestUpdateLink:
         })
         assert resp.status_code == 200
         assert resp.json()["is_active"] is False
+
+    @pytest.mark.parametrize("bad_url", [
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "ftp://example.com/file",
+    ])
+    def test_update_link_rejects_unsafe_url_schemes(self, client, db, test_user, bad_url):
+        link = create_test_link(db, owner_id=test_user.id, short_code=f"safe_{abs(hash(bad_url)) % 10000}")
+        resp = client.put(f"/api/links/{link.id}", json={
+            "original_url": bad_url,
+        })
+        assert resp.status_code == 422
 
 
 class TestDeleteLink:

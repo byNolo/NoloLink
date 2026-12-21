@@ -90,4 +90,22 @@ describe('VerifyLinkPage', () => {
 
         expect(await screen.findByText('Incorrect password')).toBeInTheDocument();
     });
+
+    it('blocks redirecting to unsafe URL schemes', async () => {
+        renderVerifyPage('?pwd=1');
+
+        mockFetch.mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ original_url: 'javascript:alert(1)' }),
+        });
+
+        const input = await screen.findByPlaceholderText('Enter password');
+        const user = userEvent.setup();
+        await user.type(input, 'goodpass');
+        await user.click(screen.getByText('Access via Password'));
+
+        expect(await screen.findByText('Blocked redirect to an unsafe URL.')).toBeInTheDocument();
+        expect(window.location.href).toBe('');
+    });
 });

@@ -115,3 +115,14 @@ class TestVerifyEdgeCases:
     def test_verify_not_found(self, client):
         resp = client.post("/api/verify/nosuchcode", json={"password": "x"})
         assert resp.status_code == 404
+
+    def test_verify_expired_link(self, client, db, test_user):
+        from datetime import datetime, timedelta
+        create_test_link(
+            db, owner_id=test_user.id, short_code="expired_v",
+            expires_at=datetime.utcnow() - timedelta(days=1),
+            password_hash=pwd_context.hash("pass"),
+        )
+        resp = client.post("/api/verify/expired_v", json={"password": "pass"})
+        assert resp.status_code == 400
+        assert "expired" in resp.json()["detail"].lower()
