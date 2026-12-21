@@ -26,6 +26,7 @@ class Organization(Base):
     invites = relationship("OrgInvite", back_populates="organization", cascade="all, delete-orphan")
     links = relationship("Link", back_populates="organization")
     campaigns = relationship("Campaign", back_populates="organization")
+    utm_presets = relationship("UtmPreset", back_populates="organization", cascade="all, delete-orphan")
 
 
 class OrgMembership(Base):

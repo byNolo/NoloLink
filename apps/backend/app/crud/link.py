@@ -1,5 +1,7 @@
 from urllib.parse import urlencode, urlparse, parse_qs, urlunparse
+from typing import Optional
 
+from sqlalchemy import case
 from sqlalchemy.orm import Session
 from app.models.link import Link
 from app.schemas.link import LinkCreate, LinkUpdate
@@ -7,6 +9,12 @@ import shortuuid
 from passlib.context import CryptContext
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+def _parse_tags(tags_str: Optional[str]) -> list[str]:
+    if not tags_str:
+        return []
+    return [t.strip() for t in tags_str.split(",") if t.strip()]
 
 
 def build_redirect_url(link: Link) -> str:
@@ -39,35 +47,117 @@ def get_link(db: Session, link_id: int):
 def get_link_by_code(db: Session, short_code: str):
     return db.query(Link).filter(Link.short_code == short_code, Link.is_deleted == False).first()
 
-def get_links(
-    db: Session, 
+def get_links_with_count(
+    db: Session,
     org_id: int = None,
-    owner_id: int = None, 
-    skip: int = 0, 
-    limit: int = 100, 
-    filters: dict = None
-):
+    owner_id: int = None,
+    skip: int = 0,
+    limit: int = 100,
+    filters: dict = None,
+    sort_by: str = "newest",
+) -> tuple[list[Link], int]:
     query = db.query(Link).filter(Link.is_deleted == False)
     if org_id:
         query = query.filter(Link.org_id == org_id)
     if owner_id:
         query = query.filter(Link.owner_id == owner_id)
-    
+
+    target_tag = None
     if filters:
         if filters.get("campaign_id"):
             query = query.filter(Link.campaign_id == filters["campaign_id"])
         if filters.get("is_active") is not None:
             query = query.filter(Link.is_active == filters["is_active"])
+        if filters.get("protected_only"):
+            query = query.filter((Link.password_hash.isnot(None)) | (Link.require_login == True))
+        if filters.get("has_expiry"):
+            query = query.filter(Link.expires_at.isnot(None))
         if filters.get("search"):
             search = f"%{filters['search']}%"
             query = query.filter(
-                (Link.title.ilike(search)) | 
-                (Link.original_url.ilike(search)) | 
+                (Link.title.ilike(search)) |
+                (Link.original_url.ilike(search)) |
                 (Link.tags.ilike(search)) |
                 (Link.short_code.ilike(search))
             )
+        raw_tag = filters.get("tag")
+        if raw_tag and raw_tag.strip():
+            target_tag = raw_tag.strip().lower()
+            query = query.filter(Link.tags.ilike(f"%{target_tag}%"))
 
-    return query.order_by(Link.created_at.desc()).offset(skip).limit(limit).all()
+    if sort_by == "oldest":
+        query = query.order_by(Link.created_at.asc(), Link.id.asc())
+    elif sort_by == "most_clicked":
+        query = query.order_by(Link.clicks.desc(), Link.created_at.desc(), Link.id.desc())
+    elif sort_by == "least_clicked":
+        query = query.order_by(Link.clicks.asc(), Link.created_at.desc(), Link.id.desc())
+    elif sort_by == "expiring_soon":
+        query = query.order_by(
+            case((Link.expires_at.is_(None), 1), else_=0).asc(),
+            Link.expires_at.asc(),
+            Link.created_at.desc(),
+        )
+    else:
+        query = query.order_by(Link.created_at.desc(), Link.id.desc())
+
+    if target_tag is not None:
+        candidates = query.all()
+        matched = [
+            link for link in candidates
+            if target_tag in [t.lower() for t in _parse_tags(link.tags)]
+        ]
+        total = len(matched)
+        return matched[skip:skip + limit], total
+
+    total = query.count()
+    items = query.offset(skip).limit(limit).all()
+    return items, total
+
+
+def get_links(
+    db: Session,
+    org_id: int = None,
+    owner_id: int = None,
+    skip: int = 0,
+    limit: int = 100,
+    filters: dict = None,
+    sort_by: str = "newest",
+):
+    items, _ = get_links_with_count(
+        db=db,
+        org_id=org_id,
+        owner_id=owner_id,
+        skip=skip,
+        limit=limit,
+        filters=filters,
+        sort_by=sort_by,
+    )
+    return items
+
+
+def get_org_tags(db: Session, org_id: int, owner_id: int = None) -> list[dict]:
+    query = db.query(Link.tags).filter(Link.is_deleted == False, Link.tags.isnot(None))
+    if org_id:
+        query = query.filter(Link.org_id == org_id)
+    if owner_id:
+        query = query.filter(Link.owner_id == owner_id)
+
+    counts: dict[str, int] = {}
+    display_names: dict[str, str] = {}
+    for (tags_str,) in query.all():
+        seen_in_link = set()
+        for tag in _parse_tags(tags_str):
+            key = tag.lower()
+            if key in seen_in_link:
+                continue
+            seen_in_link.add(key)
+            if key not in display_names:
+                display_names[key] = tag
+            counts[key] = counts.get(key, 0) + 1
+
+    items = [{"tag": display_names[k], "count": c} for k, c in counts.items()]
+    items.sort(key=lambda item: (-item["count"], item["tag"].lower()))
+    return items
 
 def create_link(db: Session, link: LinkCreate, owner_id: int, org_id: int = None):
     code = link.short_code
@@ -130,6 +220,8 @@ def update_link(db: Session, db_link: Link, link_update: LinkUpdate):
     db_link.tags = link_update.tags
     if link_update.redirect_type:
         db_link.redirect_type = link_update.redirect_type
+    if "campaign_id" in link_update.model_fields_set:
+        db_link.campaign_id = None if link_update.campaign_id in (None, -1) else link_update.campaign_id
 
     db_link.is_active = link_update.is_active
     db_link.track_activity = link_update.track_activity

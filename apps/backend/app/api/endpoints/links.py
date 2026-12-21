@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from app.db.session import get_db
 from app.crud import link as crud_link
@@ -10,6 +10,7 @@ from app.api import deps
 from app.api.deps import OrgContext
 from app.models.campaign import Campaign
 from app.models.user import User
+from app.utils.analytics_query import TimeRange, aggregate_click_events, get_time_range_cutoff
 
 router = APIRouter()
 
@@ -26,31 +27,62 @@ def _validate_campaign_in_org(db: Session, campaign_id: Optional[int], org_id: i
 
 @router.get("/", response_model=List[link_schema.Link])
 def read_links(
-    skip: int = 0, 
-    limit: int = 100, 
-    search: str = None,
-    campaign_id: int = None,
-    is_active: bool = None,
-    db: Session = Depends(get_db), 
+    response: Response,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
+    search: Optional[str] = None,
+    campaign_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    tag: Optional[str] = None,
+    protected_only: Optional[bool] = None,
+    has_expiry: Optional[bool] = None,
+    sort_by: Literal["newest", "oldest", "most_clicked", "least_clicked", "expiring_soon"] = "newest",
+    db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user),
     org_ctx: OrgContext = Depends(deps.get_current_org)
 ):
     filters = {
         "search": search,
         "campaign_id": campaign_id,
-        "is_active": is_active
+        "is_active": is_active,
+        "tag": tag,
+        "protected_only": protected_only,
+        "has_expiry": has_expiry,
     }
     # Admins/owners see all org links, members see only their own UNLESS privacy is disabled
     show_all = (
-        org_ctx.role in ("owner", "admin") or 
-        current_user.is_superuser or 
+        org_ctx.role in ("owner", "admin") or
+        current_user.is_superuser or
         not org_ctx.org.is_link_privacy_enabled
     )
-    
-    if show_all:
-        return crud_link.get_links(db, org_id=org_ctx.org.id, skip=skip, limit=limit, filters=filters)
-    else:
-        return crud_link.get_links(db, org_id=org_ctx.org.id, owner_id=current_user.id, skip=skip, limit=limit, filters=filters)
+
+    owner_filter = None if show_all else current_user.id
+    items, total = crud_link.get_links_with_count(
+        db,
+        org_id=org_ctx.org.id,
+        owner_id=owner_filter,
+        skip=skip,
+        limit=limit,
+        filters=filters,
+        sort_by=sort_by,
+    )
+    response.headers["X-Total-Count"] = str(total)
+    return items
+
+
+@router.get("/tags")
+def read_link_tags(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+    org_ctx: OrgContext = Depends(deps.get_current_org),
+):
+    show_all = (
+        org_ctx.role in ("owner", "admin") or
+        current_user.is_superuser or
+        not org_ctx.org.is_link_privacy_enabled
+    )
+    owner_filter = None if show_all else current_user.id
+    return crud_link.get_org_tags(db, org_id=org_ctx.org.id, owner_id=owner_filter)
 
 @router.post("/", response_model=link_schema.Link)
 def create_link(
@@ -238,6 +270,8 @@ def delete_link(
 @router.get("/{short_code}/stats", response_model=link_schema.Link)
 def get_link_stats(
     short_code: str,
+    time_range: TimeRange = "30d",
+    exclude_crawlers: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user),
     org_ctx: OrgContext = Depends(deps.get_current_org)
@@ -245,89 +279,42 @@ def get_link_stats(
     link = crud_link.get_link_by_code(db, short_code=short_code)
     if not link:
         raise HTTPException(status_code=404, detail="Link not found")
-    
+
     # Permission: must be in the same org (or superuser)
     if link.org_id != org_ctx.org.id and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="Not authorized to view stats for this link")
-    
+
     # Members can only view their own link stats
     if link.owner_id != current_user.id and not current_user.is_superuser and org_ctx.role not in ("owner", "admin"):
         raise HTTPException(status_code=403, detail="Not authorized to view stats for this link")
-    
+
     # Aggregate Stats
-    from collections import Counter
     from sqlalchemy import func
     from app.models.analytics import ClickEvent
-    from app.utils.analytics import is_crawler_user_agent
-    from datetime import datetime, timedelta
 
-    # 1. Clicks Over Time (Last 30 Days)
-    thirty_days_ago = datetime.utcnow() - timedelta(days=30)
-    clicks_over_time_query = db.query(
-        func.date(ClickEvent.timestamp).label('date'),
-        func.count(ClickEvent.id).label('count')
-    ).filter(
-        ClickEvent.link_id == link.id,
-        ClickEvent.timestamp >= thirty_days_ago
-    ).group_by('date').all()
-    
-    link.clicks_over_time = [{"date": str(row.date), "count": row.count} for row in clicks_over_time_query]
-
-    total_tracked_events = db.query(func.count(ClickEvent.id)).filter(
+    total_tracked_all_time = db.query(func.count(ClickEvent.id)).filter(
         ClickEvent.link_id == link.id
     ).scalar() or 0
-    link.clicks = max(link.clicks or 0, total_tracked_events)
+    link.clicks = max(link.clicks or 0, total_tracked_all_time)
 
-    # 2. Top Countries
-    top_countries_query = db.query(
-        ClickEvent.country_code,
-        func.count(ClickEvent.id).label('count')
-    ).filter(
-        ClickEvent.link_id == link.id
-    ).group_by(ClickEvent.country_code).order_by(func.count(ClickEvent.id).desc()).limit(10).all()
-    
-    link.top_countries = [{"country": row.country_code or "Unknown", "count": row.count} for row in top_countries_query]
+    cutoff = get_time_range_cutoff(time_range)
+    events_query = db.query(ClickEvent).filter(ClickEvent.link_id == link.id)
+    if cutoff is not None:
+        events_query = events_query.filter(ClickEvent.timestamp >= cutoff)
+    events = events_query.all()
 
-    # 3. Top Referrers
-    top_referrers_query = db.query(
-        ClickEvent.referrer,
-        func.count(ClickEvent.id).label('count')
-    ).filter(
-        ClickEvent.link_id == link.id
-    ).group_by(ClickEvent.referrer).order_by(func.count(ClickEvent.id).desc()).limit(10).all()
-    
-    link.top_referrers = [{"referrer": row.referrer or "Direct", "count": row.count} for row in top_referrers_query]
+    agg = aggregate_click_events(
+        events,
+        time_range=time_range,
+        exclude_crawlers=exclude_crawlers,
+    )
 
-    event_rows = db.query(
-        ClickEvent.device_type,
-        ClickEvent.browser,
-        ClickEvent.os,
-        ClickEvent.user_agent,
-    ).filter(
-        ClickEvent.link_id == link.id
-    ).all()
+    link.clicks_over_time = agg["clicks_over_time"]
+    link.top_countries = agg["top_countries"]
+    link.top_referrers = agg["top_referrers"]
+    link.device_breakdown = agg["device_breakdown"]
+    link.browser_breakdown = agg["browser_breakdown"]
+    link.os_breakdown = agg["os_breakdown"]
+    link.visitor_type_breakdown = agg["visitor_type_breakdown"]
 
-    device_counts = Counter()
-    browser_counts = Counter()
-    os_counts = Counter()
-    visitor_type_counts = Counter()
-
-    for event in event_rows:
-        is_crawler = (
-            event.device_type == "crawler" or
-            is_crawler_user_agent(event.user_agent or event.browser or "")
-        )
-        device = "crawler" if is_crawler else (event.device_type or "unknown")
-        visitor_type = "Crawler previews" if is_crawler else "Human clicks"
-
-        device_counts[device] += 1
-        browser_counts[event.browser or "Unknown"] += 1
-        os_counts[event.os or "Unknown"] += 1
-        visitor_type_counts[visitor_type] += 1
-
-    link.device_breakdown = [{"device": key, "count": count} for key, count in device_counts.most_common()]
-    link.browser_breakdown = [{"browser": key, "count": count} for key, count in browser_counts.most_common(10)]
-    link.os_breakdown = [{"os": key, "count": count} for key, count in os_counts.most_common(10)]
-    link.visitor_type_breakdown = [{"type": key, "count": count} for key, count in visitor_type_counts.most_common()]
-        
     return link

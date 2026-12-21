@@ -1,7 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, Body
+from fastapi import APIRouter, Depends, HTTPException, Body, Request
 from sqlalchemy.orm import Session
+from urllib.parse import urlparse
 from app.db.session import get_db
 from app.crud import link as crud_link
+from app.crud.link import build_redirect_url
+from app.utils.analytics import capture_click
 from passlib.context import CryptContext
 from pydantic import BaseModel
 from datetime import datetime
@@ -20,6 +23,7 @@ class VerifyPasswordRequest(BaseModel):
 def verify_link_access(
     short_code: str,
     password_in: VerifyPasswordRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(deps.get_current_active_user_optional)
 ):
@@ -105,5 +109,15 @@ def verify_link_access(
     # Increment statistics
     crud_link.increment_clicks(db, link)
 
-    print(f"VERIFY SUCCESS: {short_code} -> {link.original_url}")
-    return {"original_url": link.original_url}
+    # Capture detailed analytics
+    try:
+        capture_click(db, link, request)
+    except Exception as e:
+        print(f"Error capturing click analytics on verify: {e}")
+
+    redirect_url = build_redirect_url(link)
+    if urlparse(redirect_url).scheme.lower() not in ("http", "https"):
+        raise HTTPException(status_code=400, detail="Invalid redirect destination")
+
+    print(f"VERIFY SUCCESS: {short_code} -> {redirect_url}")
+    return {"original_url": redirect_url}

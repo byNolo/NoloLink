@@ -112,6 +112,7 @@ class Link(LinkBase):
     org_id: Optional[int] = None
     clicks: int
     created_at: datetime
+    has_password: bool = False
     # We don't return password_hash
 
     # Analytics Data (Optional, populated in stats endpoint)

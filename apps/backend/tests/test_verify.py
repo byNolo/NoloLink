@@ -3,6 +3,7 @@
 import json
 import pytest
 from passlib.context import CryptContext
+from app.models.analytics import ClickEvent
 from tests.conftest import create_test_link
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -126,3 +127,58 @@ class TestVerifyEdgeCases:
         resp = client.post("/api/verify/expired_v", json={"password": "pass"})
         assert resp.status_code == 400
         assert "expired" in resp.json()["detail"].lower()
+
+    def test_verify_appends_utm_and_captures_analytics(self, client, db, test_user):
+        link = create_test_link(
+            db,
+            owner_id=test_user.id,
+            short_code="utm_prot",
+            original_url="https://protected.example.com/page?foo=bar",
+            password_hash=pwd_context.hash("secret"),
+            track_activity=True,
+            utm_source="newsletter",
+            utm_medium="email",
+            utm_campaign="launch",
+        )
+        resp = client.post(
+            "/api/verify/utm_prot",
+            json={"password": "secret"},
+            headers={
+                "referer": "https://www.reddit.com/r/selfhosted",
+                "cf-ipcountry": "CA",
+                "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
+            },
+        )
+        assert resp.status_code == 200
+        dest = resp.json()["original_url"]
+        assert "foo=bar" in dest
+        assert "utm_source=newsletter" in dest
+        assert "utm_medium=email" in dest
+        assert "utm_campaign=launch" in dest
+
+        db.refresh(link)
+        assert link.clicks == 1
+        event = db.query(ClickEvent).filter(ClickEvent.link_id == link.id).one()
+        assert event.referrer == "reddit.com"
+        assert event.country_code == "CA"
+        assert event.device_type == "mobile"
+        assert event.browser == "Mobile Safari"
+        assert event.os == "iOS"
+
+    def test_verify_login_skips_click_event_when_tracking_disabled(self, client, db, test_user):
+        link = create_test_link(
+            db,
+            owner_id=test_user.id,
+            short_code="notrack_v",
+            original_url="https://quiet.example.com",
+            require_login=True,
+            track_activity=False,
+            utm_source="internal",
+        )
+        resp = client.post("/api/verify/notrack_v", json={})
+        assert resp.status_code == 200
+        assert "utm_source=internal" in resp.json()["original_url"]
+
+        db.refresh(link)
+        assert link.clicks == 1
+        assert db.query(ClickEvent).filter(ClickEvent.link_id == link.id).count() == 0

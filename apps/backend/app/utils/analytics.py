@@ -36,7 +36,7 @@ def get_country_code(ip: str) -> str:
     Fetches the ISO country code for an IP address using ip-api.com.
     Returns None if lookup fails or IP is local.
     """
-    if ip in ("127.0.0.1", "localhost", "::1"):
+    if ip in ("127.0.0.1", "localhost", "::1", "testclient"):
         return "Local"
     
     try:
@@ -111,8 +111,12 @@ def capture_click(db: Session, link: Link, request: Request):
     os = ua_data.os.family
     browser = ua_data.browser.family
 
-    # GeoIP Lookup
-    country_code = get_country_code(ip_address)
+    # GeoIP Lookup (prefer Cloudflare header to avoid external HTTP call)
+    cf_country = request.headers.get("cf-ipcountry")
+    if cf_country and cf_country.upper() not in ("XX", "T1"):
+        country_code = cf_country.upper()
+    else:
+        country_code = get_country_code(ip_address)
 
     event = ClickEvent(
         link_id=link.id,

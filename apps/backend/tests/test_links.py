@@ -43,6 +43,13 @@ class TestCreateLink:
         # Password hash should not leak in response
         assert "password" not in data or data.get("password") is None
         assert "password_hash" not in data
+        assert data["has_password"] is True
+
+        resp_open = client.post("/api/links/", json={
+            "original_url": "https://example.com/open",
+        })
+        assert resp_open.status_code == 200
+        assert resp_open.json()["has_password"] is False
 
     def test_create_link_with_expiry(self, client):
         resp = client.post("/api/links/", json={
@@ -175,6 +182,46 @@ class TestUpdateLink:
         assert resp.status_code == 200
         assert resp.json()["is_active"] is False
 
+    def test_update_link_campaign_id_persists_and_clears(self, client, db, test_user):
+        camp = create_test_campaign(db, owner_id=test_user.id, name="Launch")
+        link = create_test_link(db, owner_id=test_user.id, short_code="campupd")
+
+        # Assign campaign
+        resp = client.put(f"/api/links/{link.id}", json={
+            "original_url": link.original_url,
+            "campaign_id": camp.id,
+        })
+        assert resp.status_code == 200
+        assert resp.json()["campaign_id"] == camp.id
+
+        # Omitting campaign_id preserves existing campaign
+        resp_keep = client.put(f"/api/links/{link.id}", json={
+            "original_url": "https://updated.example.com",
+        })
+        assert resp_keep.status_code == 200
+        assert resp_keep.json()["campaign_id"] == camp.id
+
+        # Clear campaign with null
+        resp_clear = client.put(f"/api/links/{link.id}", json={
+            "original_url": "https://updated.example.com",
+            "campaign_id": None,
+        })
+        assert resp_clear.status_code == 200
+        assert resp_clear.json()["campaign_id"] is None
+
+        # Assign again and clear with -1
+        resp_assign2 = client.put(f"/api/links/{link.id}", json={
+            "original_url": "https://updated.example.com",
+            "campaign_id": camp.id,
+        })
+        assert resp_assign2.json()["campaign_id"] == camp.id
+        resp_clear2 = client.put(f"/api/links/{link.id}", json={
+            "original_url": "https://updated.example.com",
+            "campaign_id": -1,
+        })
+        assert resp_clear2.status_code == 200
+        assert resp_clear2.json()["campaign_id"] is None
+
     @pytest.mark.parametrize("bad_url", [
         "javascript:alert(1)",
         "data:text/html,<script>alert(1)</script>",
@@ -296,3 +343,140 @@ class TestOwnershipIsolation:
         assert "mine" not in codes2
 
         app.dependency_overrides.clear()
+
+
+class TestLinkSortingPaginationAndTags:
+    def test_pagination_x_total_count(self, client, db, test_user):
+        for i in range(5):
+            create_test_link(db, owner_id=test_user.id, short_code=f"page_{i}")
+
+        resp = client.get("/api/links/", params={"skip": 0, "limit": 2})
+        assert resp.status_code == 200
+        assert len(resp.json()) == 2
+        assert int(resp.headers["X-Total-Count"]) == 5
+
+        resp2 = client.get("/api/links/", params={"skip": 4, "limit": 2})
+        assert resp2.status_code == 200
+        assert len(resp2.json()) == 1
+        assert int(resp2.headers["X-Total-Count"]) == 5
+
+    def test_sort_by_variants(self, client, db, test_user):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        l_old = create_test_link(db, owner_id=test_user.id, short_code="s_old")
+        l_old.created_at = now - timedelta(days=5)
+        l_old.clicks = 50
+        l_old.expires_at = now + timedelta(days=2)
+
+        l_mid = create_test_link(db, owner_id=test_user.id, short_code="s_mid")
+        l_mid.created_at = now - timedelta(days=2)
+        l_mid.clicks = 5
+        l_mid.expires_at = now + timedelta(days=10)
+
+        l_new = create_test_link(db, owner_id=test_user.id, short_code="s_new")
+        l_new.created_at = now
+        l_new.clicks = 15
+        l_new.expires_at = None
+        db.commit()
+
+        assert [l["short_code"] for l in client.get("/api/links/", params={"sort_by": "newest"}).json()] == ["s_new", "s_mid", "s_old"]
+        assert [l["short_code"] for l in client.get("/api/links/", params={"sort_by": "oldest"}).json()] == ["s_old", "s_mid", "s_new"]
+        assert [l["short_code"] for l in client.get("/api/links/", params={"sort_by": "most_clicked"}).json()] == ["s_old", "s_new", "s_mid"]
+        assert [l["short_code"] for l in client.get("/api/links/", params={"sort_by": "least_clicked"}).json()] == ["s_mid", "s_new", "s_old"]
+        assert [l["short_code"] for l in client.get("/api/links/", params={"sort_by": "expiring_soon"}).json()] == ["s_old", "s_mid", "s_new"]
+
+    def test_tag_filter_exact_token_and_case_insensitive(self, client, db, test_user):
+        create_test_link(db, owner_id=test_user.id, short_code="t_exact", tags="go, news")
+        create_test_link(db, owner_id=test_user.id, short_code="t_upper", tags="GO, Tech")
+        create_test_link(db, owner_id=test_user.id, short_code="t_partial", tags="google, blog")
+
+        resp = client.get("/api/links/", params={"tag": "go"})
+        assert resp.status_code == 200
+        codes = {l["short_code"] for l in resp.json()}
+        assert codes == {"t_exact", "t_upper"}
+        assert int(resp.headers["X-Total-Count"]) == 2
+
+    def test_protected_only_and_has_expiry_filters(self, client, db, test_user):
+        from datetime import datetime, timedelta, timezone
+        from passlib.context import CryptContext
+
+        pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+        create_test_link(db, owner_id=test_user.id, short_code="f_plain")
+        create_test_link(db, owner_id=test_user.id, short_code="f_pwd", password_hash=pwd_ctx.hash("pw"))
+        create_test_link(db, owner_id=test_user.id, short_code="f_login", require_login=True, expires_at=now + timedelta(days=3))
+
+        prot = [l["short_code"] for l in client.get("/api/links/", params={"protected_only": True}).json()]
+        assert set(prot) == {"f_pwd", "f_login"}
+
+        exp = [l["short_code"] for l in client.get("/api/links/", params={"has_expiry": True}).json()]
+        assert exp == ["f_login"]
+
+    def test_tags_summary_respects_privacy(self, db, test_user, other_user, test_org):
+        from tests.conftest import _make_client
+        from main import app
+
+        create_test_link(db, owner_id=test_user.id, short_code="tag1", tags="Marketing, Social")
+        create_test_link(db, owner_id=test_user.id, short_code="tag2", tags="marketing, Blog")
+        create_test_link(db, owner_id=other_user.id, short_code="tag3", tags="SecretTag")
+
+        c1 = _make_client(db, test_user, test_org)
+        resp = c1.get("/api/links/tags")
+        assert resp.status_code == 200
+        tags = resp.json()
+        tag_map = {t["tag"].lower(): t["count"] for t in tags}
+        assert tag_map == {"marketing": 2, "social": 1, "blog": 1}
+        assert "secrettag" not in tag_map
+        app.dependency_overrides.clear()
+
+    def test_link_stats_time_range_and_exclude_crawlers(self, client, db, test_user):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        link = create_test_link(db, owner_id=test_user.id, short_code="statfilter")
+        db.add_all([
+            ClickEvent(
+                link_id=link.id,
+                country_code="US",
+                device_type="desktop",
+                browser="Chrome",
+                os="Linux",
+                timestamp=now - timedelta(hours=2),
+            ),
+            ClickEvent(
+                link_id=link.id,
+                country_code="US",
+                device_type="crawler",
+                browser="Discordbot",
+                os="Other",
+                user_agent="Discordbot/2.0",
+                timestamp=now - timedelta(hours=1),
+            ),
+            ClickEvent(
+                link_id=link.id,
+                country_code="DE",
+                device_type="mobile",
+                browser="Safari",
+                os="iOS",
+                timestamp=now - timedelta(days=15),
+            ),
+        ])
+        db.commit()
+
+        r_7d = client.get("/api/links/statfilter/stats", params={"time_range": "7d"})
+        assert r_7d.status_code == 200
+        d_7d = r_7d.json()
+        assert d_7d["clicks"] == 3  # all-time total preserved
+        assert {c["country"] for c in d_7d["top_countries"]} == {"US"}
+
+        r_7d_humans = client.get(
+            "/api/links/statfilter/stats",
+            params={"time_range": "7d", "exclude_crawlers": True},
+        )
+        assert r_7d_humans.status_code == 200
+        d_h = r_7d_humans.json()
+        assert {d["device"] for d in d_h["device_breakdown"]} == {"desktop"}
+        assert {"type": "Crawler previews", "count": 1} in d_h["visitor_type_breakdown"]
+        assert {"type": "Human clicks", "count": 1} in d_h["visitor_type_breakdown"]

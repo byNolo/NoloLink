@@ -44,3 +44,7 @@ class Link(Base):
     organization = relationship("Organization", back_populates="links")
     campaign = relationship("Campaign", back_populates="links")
     events = relationship("ClickEvent", back_populates="link", cascade="all, delete-orphan")
+
+    @property
+    def has_password(self) -> bool:
+        return bool(self.password_hash)
