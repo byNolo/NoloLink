@@ -2,7 +2,7 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from app.core.config import settings
 from app.api.api import api_router
 from app.api.endpoints import redirect
@@ -70,7 +70,9 @@ app.include_router(api_router, prefix="/api")
 app.include_router(redirect.router)
 
 @app.get("/")
-def read_root():
+def read_root(request: Request):
+    if request.url.hostname == "bnlo.ca":
+        return RedirectResponse(url="https://bynolo.ca", status_code=301)
     return {"message": "Welcome to NoloLink API"}
 
 if __name__ == "__main__":
